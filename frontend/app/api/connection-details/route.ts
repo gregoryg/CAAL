@@ -50,21 +50,25 @@ export async function POST(req: Request) {
     );
 
     // Determine the WebSocket URL for the browser
-    // Auto-detect based on request protocol:
-    // - HTTPS requests → use wss:// with Tailscale domain on port 7443
-    // - HTTP requests → use ws:// with request hostname on port 7880
     let serverUrl: string;
-    const forwardedProto = req.headers.get('x-forwarded-proto');
-    const isHttps = forwardedProto === 'https' || req.url.startsWith('https://');
-
-    if (isHttps && LIVEKIT_PUBLIC_URL) {
-      // Tailscale/HTTPS mode - use configured wss:// URL
+    if (LIVEKIT_PUBLIC_URL && LIVEKIT_PUBLIC_URL !== 'auto') {
+      // Explicit override from env var (e.g. for split dev setup)
       serverUrl = LIVEKIT_PUBLIC_URL;
     } else {
-      // LAN/HTTP mode - derive from request host
-      const host = req.headers.get('host') || 'localhost';
-      const hostname = host.split(':')[0]; // Remove port if present
-      serverUrl = `ws://${hostname}:7880`;
+      // Auto-detect based on request protocol
+      const forwardedProto = req.headers.get('x-forwarded-proto');
+      const isHttps = forwardedProto === 'https' || req.url.startsWith('https://');
+
+      if (isHttps && LIVEKIT_PUBLIC_URL) {
+         // Tailscale/HTTPS mode - use configured wss:// URL (if auto or specific)
+         // Note: If logic above didn't catch it, this block handles the 'auto' case if implemented
+         serverUrl = LIVEKIT_PUBLIC_URL;
+      } else {
+        // LAN/HTTP mode - derive from request host
+        const host = req.headers.get('host') || 'localhost';
+        const hostname = host.split(':')[0]; // Remove port if present
+        serverUrl = `ws://${hostname}:7880`;
+      }
     }
 
     // Return connection details
