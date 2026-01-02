@@ -34,7 +34,7 @@ Open `http://YOUR_SERVER_IP:3000` from any device on your network.
 
 **Requirements (NVIDIA GPU):**
 - Docker with [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
-- [Ollama](https://ollama.ai/) running on your network
+- [Ollama](https://ollama.ai/) running on your network (ensure model is pulled: `ollama pull ministral-3:8b`)
 - [n8n](https://n8n.io/) with MCP enabled (Settings > MCP Access)
 - 12GB+ VRAM recommended
 
@@ -47,6 +47,7 @@ CAAL supports three network configurations:
 | Mode | Voice From | Access URL | Command |
 |------|------------|------------|---------|
 | **LAN HTTP** | Host machine only | `http://localhost:3000` | `docker compose up -d` |
+| **Hybrid** | Laptop (Frontend) + Server (Backend) | `http://localhost:3000` | Run frontend on laptop |
 | **LAN HTTPS** | Any LAN device | `https://192.168.1.100` | `docker compose --profile https up -d` |
 | **Tailscale** | Anywhere | `https://your-machine.tailnet.ts.net` | `docker compose --profile https up -d` |
 
@@ -63,6 +64,42 @@ CAAL_HOST_IP=192.168.1.100
 # Start
 docker compose up -d
 ```
+
+### Hybrid Development (Recommended for Laptops)
+
+Use your laptop for the frontend (Microphone/UI) while the heavy lifting (LLM/TTS/STT) runs on your GPU server. This bypasses the need for HTTPS certificates because the browser sees `localhost`.
+
+**1. On Server (Backend):**
+Start the Docker infrastructure and the Agent.
+```bash
+# Start Infra
+docker compose up -d
+
+# Start Agent
+uv run voice_agent.py dev
+```
+
+**2. On Laptop (Frontend):**
+Install [Node.js](https://nodejs.org/) (v20+) and pnpm.
+```bash
+# Clone the repo (or just the frontend folder)
+git clone https://github.com/CoreWorxLab/caal.git
+cd caal/frontend
+
+# Install dependencies
+pnpm install
+
+# Run Frontend pointing to Server
+# Replace 192.168.1.100 with your server's IP
+LIVEKIT_URL=ws://192.168.1.100:7880 \
+LIVEKIT_API_KEY=devkey \
+LIVEKIT_API_SECRET=secret \
+NEXT_PUBLIC_LIVEKIT_URL=ws://192.168.1.100:7880 \
+pnpm dev
+```
+
+**3. Access:**
+Open `http://localhost:3000` on your laptop.
 
 ### LAN HTTPS Mode (mkcert)
 
@@ -332,6 +369,12 @@ python setup.py  # Creates all workflows in n8n
 2. Set connection method to **Access Token** and copy the token
 3. Enable workflow access in each workflow's settings
 4. Set `N8N_MCP_URL` in `.env` to your n8n MCP endpoint (e.g., `http://192.168.1.100:5678/mcp-server/http`)
+5. **Configure Credentials:**
+   Some workflows (like `hass_control`) require specific credentials to be set up manually in n8n:
+   - Go to **Credentials** > **Add Credential**
+   - Search for **Home Assistant API**
+   - **Important:** Name it `home_assistant` (this must match the name used in the workflow nodes)
+   - Enter your Home Assistant URL and Long-Lived Access Token
 
 ### Included Workflows
 
@@ -476,20 +519,23 @@ caal/
    docker compose logs livekit | grep -i "ice\|error"
    ```
 
-### Agent Not Processing Voice
+### Agent Not Processing Voice (Silent)
 
-```bash
-# Check agent logs
-docker compose logs -f agent
+If the agent connects but doesn't speak or transcribe:
+1. **Check Ollama Model**: The agent will fail silently if the model isn't loaded.
+   ```bash
+   ollama list
+   ollama pull ministral-3:8b  # or your configured OLLAMA_MODEL
+   ```
+2. **Check Agent Logs**: `docker compose logs -f agent` or look at your `uv run voice_agent.py` output.
 
-# Verify Speaches (STT) is healthy
-curl http://localhost:8000/health
+### Kokoro Container Fails (CUDA Version)
 
-# Verify Kokoro (TTS) is healthy
-curl http://localhost:8880/health
+**Symptom**: `caal-kokoro` container keeps restarting or logs show `unsatisfied condition: cuda>=12.9`.
 
-# Verify Ollama is reachable
-curl http://YOUR_OLLAMA_IP:11434/api/tags
+**Fix**: Your host NVIDIA driver is too old for the latest image. Edit `docker-compose.yaml` to use a compatible tag:
+```yaml
+image: ghcr.io/remsky/kokoro-fastapi-gpu:v0.2.2  # Compatible with CUDA 12.8
 ```
 
 ### Ollama Connection Failed
@@ -505,6 +551,19 @@ OLLAMA_HOST=0.0.0.0 ollama serve
 Or set in your shell profile:
 ```bash
 export OLLAMA_HOST=0.0.0.0
+```
+
+### Frontend Connection Error (500)
+
+**Symptom**: "Error generating token ... LIVEKIT_URL is not defined"
+
+This happens in **Hybrid Mode** (running frontend on laptop) if you forget to set the server-side variables. The frontend needs *both*:
+- `NEXT_PUBLIC_LIVEKIT_URL`: For the browser to connect.
+- `LIVEKIT_URL`: For the Next.js server to generate tokens.
+
+**Fix**: Ensure your run command includes both:
+```bash
+LIVEKIT_URL=ws://SERVER_IP:7880 NEXT_PUBLIC_LIVEKIT_URL=ws://SERVER_IP:7880 pnpm dev
 ```
 
 ### Frontend Connection Timeout
